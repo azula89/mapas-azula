@@ -11,6 +11,9 @@ Limpieza de coordenadas que hace este script:
 - Si un punto cae fuera de Perú pero con la latitud en negativo cae dentro
   (p. ej. 3.48972 en filas de Loreto), corrige el signo.
 - Los puntos que aun así no caigan en Perú se dejan fuera del mapa y se listan.
+- Si un punto cae en una región distinta a la del CSV y el CSV nombra un
+  distrito que existe en esa región y provincia, el punto se mueve al centro
+  de ese distrito (p. ej. Asillo, Puno, que aparecía en Áncash).
 """
 
 import html
@@ -26,6 +29,7 @@ from folium.plugins import MarkerCluster
 RAIZ = Path(__file__).resolve().parent.parent
 CSV = RAIZ / "datos" / "Compromisos Abiertos en Espacios de Dialogo_Jun2026.csv"
 REGIONES = RAIZ / "datos" / "gadm41_PER_1.json"
+DISTRITOS = RAIZ / "datos" / "gadm41_PER_3.json"
 SALIDA = RAIZ / "mapas" / "mapa1_puntos.html"
 
 
@@ -77,11 +81,30 @@ def main() -> int:
     puntos = gpd.GeoDataFrame(df[dentro], geometry=gpd.points_from_xy(df.loc[dentro, "lon"], df.loc[dentro, "lat"]), crs=4326)
 
     # Control: ¿el punto cae en la región que dice el CSV?
+    # Si no, y el CSV nombra un distrito que existe en esa región y provincia,
+    # se mueve el punto al centro de ese distrito (según GADM nivel 3).
     cruce = gpd.sjoin(puntos, peru, how="left", predicate="within")
     distinta = cruce["REGIÓN"].map(normalizar) != cruce["NAME_1"].map(normalizar)
+    distritos = gpd.read_file(DISTRITOS)[["NAME_1", "NAME_2", "NAME_3", "geometry"]]
+    distritos["clave"] = distritos["NAME_1"].map(normalizar) + "|" + distritos["NAME_2"].map(normalizar) + "|" + distritos["NAME_3"].map(normalizar)
+    centros = dict(zip(distritos["clave"], distritos.geometry.representative_point()))
+
+    movidos = []
+    for i in cruce.index[distinta]:
+        f = puntos.loc[i]
+        clave = f"{normalizar(f['REGIÓN'])}|{normalizar(f['PROVINCIA'])}|{normalizar(f['DISTRITO(S)'])}"
+        if clave in centros:
+            c = centros[clave]
+            movidos.append((f["ID"], f["REGIÓN"], f["DISTRITO(S)"], cruce.at[i, "NAME_1"], f["lon"], f["lat"], round(c.x, 4), round(c.y, 4)))
+            puntos.loc[i, ["lon", "lat"]] = [c.x, c.y]
+            distinta[i] = False
+    if movidos:
+        print(f"Puntos movidos al centro de su distrito: {len(movidos)}")
+        print(pd.DataFrame(movidos, columns=["ID", "REGIÓN", "DISTRITO", "caía en", "lon antes", "lat antes", "lon nueva", "lat nueva"]).to_string(index=False))
+        puntos = puntos.set_geometry(gpd.points_from_xy(puntos["lon"], puntos["lat"]), crs=4326)
     if distinta.any():
-        print(f"Aviso: {int(distinta.sum())} puntos caen en una región distinta a la del CSV:")
-        print(cruce.loc[distinta, ["ID", "REGIÓN", "NAME_1"]].to_string(index=False))
+        print(f"Aviso: {int(distinta.sum())} puntos siguen en una región distinta a la del CSV (sin distrito único para corregir):")
+        print(cruce.loc[distinta, ["ID", "REGIÓN", "PROVINCIA", "DISTRITO(S)", "NAME_1"]].to_string(index=False))
 
     mapa = folium.Map(location=[-9.2, -75.0], zoom_start=5, tiles="OpenStreetMap")
     grupo = MarkerCluster(name="Compromisos").add_to(mapa)
