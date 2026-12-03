@@ -42,7 +42,21 @@ def normalizar(texto: str) -> str:
     return texto.upper().replace(" ", "")
 
 
-def main() -> int:
+def clases(valores: pd.Series) -> tuple[list[int], list[str]]:
+    """Cortes naturales (Fisher-Jenks, 5 clases) y sus etiquetas.
+
+    Como son conteos enteros, cada clase empieza en el límite superior de la
+    anterior + 1 (así los rangos no se superponen).
+    """
+    valores = valores.dropna()
+    cortes = [int(c) for c in mapclassify.FisherJenks(valores, k=5).bins]
+    inicios = [int(valores.min())] + [c + 1 for c in cortes[:-1]]
+    etiquetas = [f"{a}" if a == b else f"{a} – {b}" for a, b in zip(inicios, cortes)]
+    return cortes, etiquetas
+
+
+def compromisos_por_departamento() -> gpd.GeoDataFrame:
+    """Límites de GADM nivel 1 con el número de compromisos de cada departamento."""
     df = pd.read_csv(CSV, sep=";", encoding="latin-1", dtype=str)
     conteo = df["REGIÓN"].map(normalizar).value_counts().rename("compromisos")
     print(f"Compromisos en el CSV: {len(df)} en {len(conteo)} departamentos")
@@ -58,15 +72,12 @@ def main() -> int:
     print(f"Compromisos unidos al mapa: {int(deptos['compromisos'].sum())}")
     print(f"Departamentos con datos: {deptos['compromisos'].notna().sum()} | sin datos: {deptos['compromisos'].isna().sum()}")
     print(deptos.sort_values("compromisos", ascending=False)[["nombre", "compromisos"]].to_string(index=False))
+    return deptos
 
-    deptos = deptos.to_crs(32718)  # UTM 18S: el Perú se ve sin deformarse
 
-    # Clases por cortes naturales. Como son conteos enteros, cada clase empieza
-    # en el límite superior de la anterior + 1 (así los rangos no se superponen).
-    valores = deptos["compromisos"].dropna()
-    cortes = mapclassify.FisherJenks(valores, k=5).bins.astype(int)
-    inicios = [int(valores.min())] + [c + 1 for c in cortes[:-1]]
-    etiquetas = [f"{a}" if a == b else f"{a} – {b}" for a, b in zip(inicios, cortes)]
+def main() -> int:
+    deptos = compromisos_por_departamento().to_crs(32718)  # UTM 18S: el Perú se ve sin deformarse
+    cortes, etiquetas = clases(deptos["compromisos"])
 
     fig, ax = plt.subplots(figsize=(8, 10))
     deptos.plot(

@@ -45,7 +45,8 @@ def normalizar(texto: str) -> str:
     return texto.upper().replace(" ", "")
 
 
-def main() -> int:
+def cargar_puntos() -> gpd.GeoDataFrame:
+    """Lee el CSV, corrige las coordenadas y devuelve un punto por compromiso."""
     df = pd.read_csv(CSV, sep=";", encoding="latin-1", dtype=str)
     print(f"Filas en el CSV: {len(df)}")
 
@@ -105,7 +106,11 @@ def main() -> int:
     if distinta.any():
         print(f"Aviso: {int(distinta.sum())} puntos siguen en una región distinta a la del CSV (sin distrito único para corregir):")
         print(cruce.loc[distinta, ["ID", "REGIÓN", "PROVINCIA", "DISTRITO(S)", "NAME_1"]].to_string(index=False))
+    return puntos
 
+
+def mapa_puntos(puntos: gpd.GeoDataFrame) -> folium.Map:
+    """Mapa folium con un marcador por compromiso, agrupados en clusters."""
     mapa = folium.Map(location=[-9.2, -75.0], zoom_start=5, tiles="OpenStreetMap")
     grupo = MarkerCluster(name="Compromisos").add_to(mapa)
     for _, f in puntos.iterrows():
@@ -121,6 +126,12 @@ def main() -> int:
         ).add_to(grupo)
 
     mapa.fit_bounds([[puntos["lat"].min(), puntos["lon"].min()], [puntos["lat"].max(), puntos["lon"].max()]])
+    return mapa
+
+
+def main() -> int:
+    puntos = cargar_puntos()
+    mapa = mapa_puntos(puntos)
     SALIDA.parent.mkdir(exist_ok=True)
     mapa.save(SALIDA)
     print(f"Puntos en el mapa: {len(puntos)}")
